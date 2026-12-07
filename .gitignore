@@ -1,0 +1,15 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+
+# Generated output
+results.csv
+test_images/
+test_out/
+captures/
+dataset/
+*_log.txt
+
+# macOS
+.DS_Store
