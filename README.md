@@ -105,6 +105,36 @@ The signal is then sent once, and the next one goes out only after the item leav
 1. Run `waste_bin.py`, show each item, and press its number key. Aim for about 15–20 frames per group, from different angles.
 2. Run `python waste_bin.py --eval`. It prints the overall accuracy, a confusion matrix and every mistake.
 
+## Код хэрхэн ажилладаг вэ
+
+Гурван Python скрипт нэг ангилагчийг хуваалцаж, түүн дээрээ давхарлаж бүтээгдсэн.
+
+**`waste.py` — ангилагч (хуваалцдаг цөм).**
+`load_classifier()` нь SigLIP2 моделийг нэг удаа ачаална. Зураг өгөхөд моделийн 10 ангийн оноог
+буцаадаг ба `to_group()` нь `LABEL_TO_GROUP`-ийн тусламжтайгаар ангиллыг таван группын аль нэг рүү
+буулгана (жишээ нь *Cardboard* → `paper`, *Biological* → `organic`, ангилагдаагүй бусад бүгд → `other`).
+`waste_cam.py` нь үүнийг өнгөт давхаргатай шууд камерын цонхонд ашигладаг.
+
+**`waste_bin.py` — smart-bin урсгал (pipeline).** Кадр бүр таван үе шат дамжина:
+
+1. **Илрүүлэх (Detect).** OWL-ViT илрүүлэгч `OBJECT_QUERIES` доторх хэллэгүүдээр кадраас объект хайж,
+   хамгийн тод хайрцгийг сонгож, хүн/нүүр/гарыг үл тооно. Тэр хайрцгийг таслан авна.
+2. **Ангилах (Classify).** Тасласан хэсгийг ангилагчаар оруулна. 10 ангийн оноог таван группын оноо
+   болгон нэгтгэнэ (`analyze` доторх `groups`, [waste_bin.py:196](waste_bin.py#L196)).
+3. **Тэгшлэх (Smooth)** (`Smoother`, [waste_bin.py:203](waste_bin.py#L203)). Группын оноо болон хайрцгийг
+   өмнөх кадартай холино (exponential moving average, `SMOOTH_ALPHA`). Өөр групп `SWITCH_MARGIN`-ээр
+   тодорхой түрүүлж байж л сонгосон групп солигддог тул шошго анивчдаггүй.
+4. **Шийдэх (Decide)** (`Decider`, [waste_bin.py:241](waste_bin.py#L241)). Кадр тус бүрийн урсгалыг нэг эд
+   зүйлд **нэг** дохио болгон хувиргана. Сүүлийн `WINDOW` шинжилгээний `NEED`-д нь дунджаар `MIN_CONF`-оос
+   дээш итгэлцлээр түрүүлсэн үед групп *батлагдана*. Дохио явуулсны дараа тухайн группыг түгжиж (`signaled`),
+   эд зүйл харагдахаа болих хүртэл (`EMPTY_RESET` хоосон кадр) хадгална; `COOLDOWN` нь хоёр дохионы хоорондох
+   доод хугацааг тогтооно.
+5. **Дохиолох (Signal).** Батлагдсан группыг `SIGNALS`-аар үсэг болгон хувиргаж Arduino руу бичнэ.
+
+`--eval` нь ижил ангилагчийг хадгалсан дээжүүд (`dataset/<group>/`) дээр дахин ашиглаж, нарийвчлал ба
+confusion matrix хэвлэнэ; `--test` нь бүх урсгалыг зурган хавтас дээр ажиллуулж, хайрцагласан үр дүнг
+`test_out/`-д хадгална.
+
 ## Arduino
 
 Serial: 9600 baud, one line per signal (`P\n`, `L\n`, `M\n`, `O\n`, `X\n`).
@@ -117,6 +147,34 @@ It also lights the LED on pin 13 and replies `OK <letter>`, which `waste_bin.py`
 3. Close the IDE's Serial Monitor first, because only one program can use the port at a time.
 
 Use an external 5 V supply for larger servos, with its GND shared with the Arduino.
+
+### Код Arduino-той хэрхэн холбогддог вэ
+
+**Mac тал (`waste_bin.py`):**
+
+- **Үсгийн буулгалт.** `SIGNALS = {"paper":"P", "plastic":"L", "metal":"M", "organic":"O", "other":"X"}`
+  ([waste_bin.py:73](waste_bin.py#L73)). Групп бүрт нэг үсэг ногдоно.
+- **Портыг олох.** `find_arduino_port()` ([waste_bin.py:280](waste_bin.py#L280)) нь системийн serial
+  портуудыг гүйж үзээд `usbmodem`, `usbserial`, `wchusbserial`, `ttyACM`, `ttyUSB` нэртэй эхнийхийг
+  Arduino гэж үзнэ. Гараар `--port /dev/cu.usbmodem1101` гэж зааж болно; олдохгүй бол `--no-serial`-аар
+  зөвхөн дэлгэцэнд хэвлэнэ.
+- **Холбогдох.** `Arduino` класс ([waste_bin.py:293](waste_bin.py#L293)) нь pyserial-аар портыг 9600
+  baud-аар нээнэ. Нээсний дараа **2 секунд хүлээнэ**, учир нь ихэнх плата порт нээгдэхэд автоматаар reset
+  болдог; дараа нь оролтын буферыг цэвэрлэнэ.
+- **Илгээх.** `send()` нь `"<үсэг>\n"` гэж бичээд flush хийнэ ([waste_bin.py:301](waste_bin.py#L301)).
+  Нэг эд зүйлд яг нэг удаа илгээнэ.
+- **Хариу унших.** `replies()` ([waste_bin.py:305](waste_bin.py#L305)) нь платаас ирсэн мөрүүдийг
+  (`READY`, `OK <үсэг>`, `ERR ...`) уншиж, үндсэн давталт дотор дэлгэцэнд хэвлэнэ.
+
+**Arduino тал (`waste_bin.ino`):**
+
+- `setup()` нь 9600 baud нээж, серво моторыг `HOME_ANGLE`-д тавьж, `READY` хэвлэнэ.
+- `loop()` нь нэг мөр уншиж, эхний үсгийг нь аваад `angleFor()`-оор харгалзах өнцгийг тодорхойлно, серво
+  мотор тэр өнцөг рүү эргэж (`chute.write(angle)`), `HOLD_MS` хүлээгээд `HOME_ANGLE` рүү буцаж, эцэст нь
+  `OK <үсэг>` гэж хариу бичнэ.
+
+**Нэг порт — нэг программ.** Serial портыг нэг зэрэг зөвхөн нэг программ ашиглаж чадна. Тиймээс
+`waste_bin.py` ажиллуулахаасаа өмнө Arduino IDE-ийн Serial Monitor-г заавал хаа.
 
 ## Configuration
 
